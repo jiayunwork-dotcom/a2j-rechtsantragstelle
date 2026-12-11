@@ -1,4 +1,11 @@
 // oxlint-disable no-console
+import { enableSourceMapStackTraceRemapping } from "./remapStackTrace.mjs";
+
+// Must run before any application code is imported so startup failures (e.g. an
+// invalid Redis URL or a missing font) are logged with repository-relative
+// source locations instead of positions inside the bundled build/server/index.js.
+enableSourceMapStackTraceRemapping();
+
 const shouldStartDevServer = process.env.NODE_ENV !== "production";
 let isShuttingDown = false; // Prevent multiple parallel shutdowns
 

@@ -1,24 +1,58 @@
 import { sentryVitePlugin } from "@sentry/vite-plugin";
 import { reactRouter } from "@react-router/dev/vite";
-import {
-  sentryReactRouter,
-  type SentryReactRouterBuildOptions,
-} from "@sentry/react-router/vite";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 import { envOnlyMacros } from "vite-env-only";
+import {
+  appendServerSourceMapComment,
+  rewriteServerSourceMap,
+} from "./app/services/build/serverSourceMap.ts";
 
 const isStorybook = process.argv[1]?.includes("storybook");
 const isVitest = process.env.VITEST !== undefined;
 const isAppBuild = !isStorybook && !isVitest;
 const useSentry = isAppBuild && Boolean(process.env.SENTRY_AUTH_TOKEN);
 
-const sentryConfig: SentryReactRouterBuildOptions = {
+const sentryConfig = {
   org: "digitalservice",
   project: "a2j-rast",
   authToken: process.env.SENTRY_AUTH_TOKEN,
   telemetry: false,
 };
+
+/**
+ * Keeps the hidden SSR source map in build/server and makes every mapped frame
+ * point at the repository-relative source path:
+ *
+ *  - `sources` entries lose their leading "../.." segments and `sourceRoot` is
+ *    set to "/", so origins render as "app/..." regardless of the deployment
+ *    directory (see remapStackTrace.mjs).
+ *  - a `sourceMappingURL` comment is appended to the server bundle so Node's
+ *    source map cache discovers the map sitting next to it. The map is never
+ *    served over HTTP (only build/client is), so the comment cannot leak.
+ */
+function serverSourceMapPlugin(): Plugin {
+  return {
+    name: "server-sourcemap-repo-paths",
+    apply: "build",
+    enforce: "post",
+    generateBundle(options, bundle) {
+      const outputDir = options.dir?.replaceAll("\\", "/") ?? "";
+      if (!outputDir.endsWith("build/server")) return;
+
+      for (const [fileName, chunk] of Object.entries(bundle)) {
+        if (chunk.type !== "asset" || !fileName.endsWith(".map")) continue;
+        if (typeof chunk.source !== "string") continue;
+        chunk.source = rewriteServerSourceMap(chunk.source);
+      }
+
+      const entryChunk = bundle["index.js"];
+      if (entryChunk?.type === "chunk" && bundle["index.js.map"]) {
+        entryChunk.code = appendServerSourceMapComment(entryChunk.code);
+      }
+    },
+  };
+}
 
 export default defineConfig((config) => ({
   server: {
@@ -29,11 +63,26 @@ export default defineConfig((config) => ({
     envOnlyMacros(),
     isAppBuild && reactRouter(),
     useSentry && sentryVitePlugin(sentryConfig),
-    useSentry && sentryReactRouter(sentryConfig, config),
+    isAppBuild && serverSourceMapPlugin(),
     tailwindcss(),
   ],
+  environments: {
+    client: {
+      build: {
+        // Client maps are only generated for the Sentry upload; the plugin
+        // removes them from the output afterwards.
+        sourcemap: useSentry ? undefined : false,
+      },
+    },
+    ssr: {
+      build: {
+        // Hidden maps stay next to the server bundle without being referenced
+        // by any client-served asset.
+        sourcemap: "hidden",
+      },
+    },
+  },
   build: {
-    sourcemap: useSentry,
     target: config.isSsrBuild ? "esnext" : undefined, // Allows top-level await in server-only files
   },
   resolve: {

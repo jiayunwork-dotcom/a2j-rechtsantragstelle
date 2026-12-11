@@ -20,7 +20,7 @@ COPY --link --from=app-base /a2j/node_modules ./node_modules/
 COPY ./build ./build/
 COPY ./data ./data/
 COPY ./public ./public/
-COPY ./server.mjs package.json ./
+COPY ./server.mjs ./remapStackTrace.mjs package.json ./
 
 FROM scratch AS content
 COPY ./content.json /

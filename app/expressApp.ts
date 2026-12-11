@@ -11,6 +11,7 @@ import { createPinoHttpLogger } from "./services/logging/createPinoHttpLogger";
 import { createRateLimitRequestHandler } from "./services/rateLimit";
 import { getRedisInstance, quitRedis } from "./services/redis/redisClient";
 import { createPrometheusMetricsMiddleware } from "./services/logging/createPrometheusMetrics";
+import { blockSourceMapRequests } from "./services/security/blockSourceMapRequests";
 
 // expressApp() itself is not hot reloaded
 export const expressApp = (
@@ -42,6 +43,10 @@ export const expressApp = (
   if (viteDevServer) {
     app.use(viteDevServer.middlewares);
   } else {
+    // Source maps are never published. Run before every static mount so even
+    // a map that accidentally ends up in build/client cannot be fetched.
+    // Dev mode keeps Vite's own source map serving for local debugging.
+    app.get("/*splat", blockSourceMapRequests);
     // Vite fingerprints its assets so we can cache forever.
     app.use(
       "/assets",
